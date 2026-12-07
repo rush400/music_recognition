@@ -5,7 +5,7 @@ import { FRAME_SEC, MIN_ALIGNED, SAMPLE_RATE } from '../src/core/config';
 import { fingerprint } from '../src/core/fingerprint';
 import { InMemoryIndex, match, type MatchResult } from '../src/core/matcher';
 import { downmix, resample } from '../src/core/resample';
-import { addNoise, cut, readWav, rng, scale, synthSong, whiteNoise } from './helpers/synth';
+import { addNoise, cut, phonePlayback, readWav, rng, scale, synthSong, whiteNoise } from './helpers/synth';
 
 const SONG_SEC = 40;
 const CLIP_SEC = 10;
@@ -52,6 +52,36 @@ describe('match (synthetic library)', () => {
         expect(r.best?.songId).toBe(i);
         expect(Math.abs(r.offsetSec - start)).toBeLessThanOrEqual(FRAME_SEC);
       }
+    }
+  });
+
+  it('identifies a clip from a looped intro, where the song lines up at every repeat', () => {
+    // First 20 s of the song is one 2 s phrase on repeat, like a sampled intro.
+    const song = songs[4].slice();
+    const loop = Math.round(2 * SAMPLE_RATE);
+    for (let i = 0; i < 20 * SAMPLE_RATE; i++) song[i] = songs[4][i % loop];
+    const local = new InMemoryIndex();
+    songs.forEach((s, i) => local.add(i, fingerprint(i === 4 ? song : s)));
+    for (const len of [4, 8]) {
+      const r = match(local, fingerprint(scale(addNoise(cut(song, 3, len), 5, len), 0.3)));
+      console.log(`[loop ${len}s] ${fmt(r)}`);
+      expect(r.matched).toBe(true);
+      expect(r.best?.songId).toBe(4);
+    }
+  });
+
+  it('identifies a repeated chorus played through a phone speaker, with one song in the library', () => {
+    // The 15 s chorus at 15 s comes back at 45 s, so the clip lines up at both.
+    const base = synthSong(400, 70);
+    const song = base.slice();
+    song.set(base.subarray(15 * SAMPLE_RATE, 30 * SAMPLE_RATE), 45 * SAMPLE_RATE);
+    const local = new InMemoryIndex();
+    local.add(7, fingerprint(song));
+    for (const [at, len] of [[17, 8], [47, 12]]) {
+      const r = match(local, fingerprint(phonePlayback(cut(song, at, len), 5, at)));
+      console.log(`[chorus @${at}s] ${fmt(r)}`);
+      expect(r.matched).toBe(true);
+      expect(r.best?.songId).toBe(7);
     }
   });
 

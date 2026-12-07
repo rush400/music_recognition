@@ -83,13 +83,19 @@ export class MicRecorder {
     return this.length / this.ctx.sampleRate;
   }
 
-  /** A copy of everything recorded so far, as one mono buffer at `sampleRate`. */
-  samples(): Float32Array {
-    const out = new Float32Array(this.length);
-    let at = 0;
+  /** Samples recorded so far (at `sampleRate`). */
+  get sampleCount(): number {
+    return this.length;
+  }
+
+  /** A copy of the recording from sample `start` on, as one mono buffer at `sampleRate`. */
+  samples(start = 0): Float32Array {
+    const out = new Float32Array(Math.max(0, this.length - start));
+    let pos = 0; // position of chunk c in the whole recording
     for (const c of this.chunks) {
-      out.set(c, at);
-      at += c.length;
+      const end = pos + c.length;
+      if (end > start) out.set(start > pos ? c.subarray(start - pos) : c, Math.max(0, pos - start));
+      pos = end;
     }
     return out;
   }

@@ -170,3 +170,40 @@ export function readWav(path: string): { sampleRate: number; channels: Float32Ar
   }
   throw new Error(`${path}: no data chunk`);
 }
+
+/** Second-order Butterworth high-pass (RBJ biquad). */
+function highpass(x: Float32Array, hz: number): Float32Array {
+  const w = (2 * Math.PI * hz) / SAMPLE_RATE;
+  const alpha = Math.sin(w) / Math.SQRT2;
+  const cw = Math.cos(w);
+  const [b0, b1, b2] = [(1 + cw) / 2, -(1 + cw), (1 + cw) / 2];
+  const [a0, a1, a2] = [1 + alpha, -2 * cw, 1 - alpha];
+  const y = new Float32Array(x.length);
+  let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  for (let i = 0; i < x.length; i++) {
+    const v = (b0 * x[i] + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2) / a0;
+    x2 = x1;
+    x1 = x[i];
+    y2 = y1;
+    y1 = v;
+    y[i] = v;
+  }
+  return y;
+}
+
+/**
+ * Rough model of playing audio from a phone into a laptop mic: no bass below
+ * ~300 Hz (tiny speaker), room reverb (~0.6 s), and background noise at `snrDb`.
+ */
+export function phonePlayback(x: Float32Array, snrDb: number, seed: number): Float32Array {
+  const bandLimited = highpass(highpass(x, 300), 300);
+  const n = Math.floor(0.6 * SAMPLE_RATE);
+  const rand = rng(seed);
+  const y = bandLimited.slice();
+  const step = 7; // sparse impulse response keeps this fast
+  for (let k = 1; k < n; k += step) {
+    const g = ((rand() * 2 - 1) * Math.exp((-6.9 * k) / n) * 1.2 * step) / Math.sqrt(n);
+    for (let i = k; i < y.length; i++) y[i] += g * bandLimited[i - k];
+  }
+  return addNoise(y, snrDb, seed + 1);
+}

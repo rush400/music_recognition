@@ -11,21 +11,65 @@
     />
   </head>
   <body>
+    <!-- LED strip around the page edges; its colour (--led) is also the record's glow. -->
+    <div class="led-glow" aria-hidden="true"></div>
+    <div class="led-frame" aria-hidden="true"></div>
     <main id="app">
       <div id="listen-view" class="view view-listen">
         <header>
-          <h1>Recognize</h1>
+          <div class="title-lockup">
+            <h1 class="title">Recognize</h1>
+            <div class="title-wave" aria-hidden="true"><span style="--h: 0.25; --i: 0"></span><span style="--h: 0.4; --i: 1"></span><span style="--h: 0.3; --i: 2"></span><span style="--h: 0.55; --i: 3"></span><span style="--h: 0.45; --i: 4"></span><span style="--h: 0.7; --i: 5"></span><span style="--h: 0.5; --i: 6"></span><span style="--h: 0.85; --i: 7"></span><span style="--h: 0.6; --i: 8"></span><span style="--h: 1; --i: 9"></span><span style="--h: 0.75; --i: 10"></span><span style="--h: 0.9; --i: 11"></span><span style="--h: 0.55; --i: 12"></span><span style="--h: 0.8; --i: 13"></span><span style="--h: 0.8; --i: 14"></span><span style="--h: 0.55; --i: 15"></span><span style="--h: 0.9; --i: 16"></span><span style="--h: 0.75; --i: 17"></span><span style="--h: 1; --i: 18"></span><span style="--h: 0.6; --i: 19"></span><span style="--h: 0.85; --i: 20"></span><span style="--h: 0.5; --i: 21"></span><span style="--h: 0.7; --i: 22"></span><span style="--h: 0.45; --i: 23"></span><span style="--h: 0.55; --i: 24"></span><span style="--h: 0.3; --i: 25"></span><span style="--h: 0.4; --i: 26"></span><span style="--h: 0.25; --i: 27"></span></div>
+          </div>
           <p class="tagline">Recognize songs from your own library. Everything runs in your browser.</p>
         </header>
 
         <div class="hero">
           <button id="logo-button" class="logo-button" type="button" data-state="loading" aria-label="Identify song" disabled>
             <svg class="logo" viewBox="0 0 100 100" aria-hidden="true">
-              <circle cx="50" cy="50" r="50" fill="currentColor" />
-              <text x="50" y="52" text-anchor="middle" dominant-baseline="central" fill="#fff" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="40" font-weight="800" letter-spacing="-1">RM</text>
+              <!-- Only the record spins; the light sheen and tonearm stay put, like a real turntable. -->
+              <g class="logo-record">
+                <circle cx="50" cy="50" r="49" fill="#16161b" />
+                <!-- Faint rim so the record stands out on a dark page. -->
+                <circle cx="50" cy="50" r="48.7" fill="none" stroke="#fff" stroke-opacity="0.14" stroke-width="0.6" />
+                <g fill="none" stroke="#fff" stroke-opacity="0.09" stroke-width="0.5">
+                  <circle cx="50" cy="50" r="45" />
+                  <circle cx="50" cy="50" r="41" />
+                  <circle cx="50" cy="50" r="37.5" />
+                  <circle cx="50" cy="50" r="34" />
+                  <circle cx="50" cy="50" r="30.5" />
+                  <circle cx="50" cy="50" r="27" />
+                </g>
+                <circle cx="50" cy="50" r="22" fill="currentColor" />
+                <circle cx="50" cy="50" r="20.5" fill="none" stroke="#fff" stroke-opacity="0.18" stroke-width="0.4" />
+                <!-- Classic two-tone label: a lighter lower half and a fine rule through the spindle. -->
+                <g class="logo-mark">
+                  <path d="M28 50 A22 22 0 0 0 72 50 Z" fill="#fff" fill-opacity="0.1" />
+                  <path d="M29.5 50 H46.5 M53.5 50 H70.5" stroke="#e6ecff" stroke-opacity="0.45" stroke-width="0.4" />
+                </g>
+                <circle cx="50" cy="50" r="1.8" fill="#16161b" />
+              </g>
+              <path class="logo-sheen" fill="#fff" fill-opacity="0.08" d="M50 50 L4.9 33.6 A48 48 0 0 1 16.1 16.1 Z M50 50 L95.1 66.4 A48 48 0 0 1 83.9 83.9 Z" />
+              <g class="logo-arm">
+                <circle cx="88" cy="7" r="2.6" fill="#9ca3af" />
+                <path d="M88 14 L93.5 52 L91 59" fill="none" stroke="#d1d5db" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+                <rect x="88.5" y="56.5" width="5" height="6" rx="1" fill="#e5e7eb" transform="rotate(20 91 59.5)" />
+                <circle cx="88" cy="14" r="5" fill="#e5e7eb" stroke="#9ca3af" stroke-width="1" />
+                <circle cx="88" cy="14" r="1.6" fill="#9ca3af" />
+              </g>
             </svg>
           </button>
           <p id="logo-status" class="logo-status" aria-live="polite">Loading your library…</p>
+          <div id="viz" class="viz" hidden>
+            <canvas id="viz-canvas" class="viz-canvas" role="img" aria-label="Spectrogram of the audio, with the peaks used to fingerprint it"></canvas>
+            <ul class="viz-legend" aria-hidden="true">
+              <li><span class="swatch swatch-peak"></span>Peaks heard</li>
+              <li><span class="swatch swatch-aligned"></span>Peaks that line up</li>
+              <li><span class="swatch swatch-song"></span>Library song’s peaks</li>
+            </ul>
+            <p id="viz-stats" class="viz-stats"></p>
+            <ol id="viz-candidates" class="viz-candidates"></ol>
+          </div>
           <div id="result" class="result" hidden aria-live="polite"></div>
         </div>
 

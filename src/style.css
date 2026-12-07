@@ -1,18 +1,97 @@
 :root {
-  --bg: #ffffff;
-  --surface: #ffffff;
-  --text: #1b1b1f;
-  --muted: #6b6b75;
-  --border: #e2e2e6;
-  --accent: #1d4ed8;
+  --bg: #0f0f14;
+  --surface: #16161d;
+  --text: #ececf1;
+  --muted: #9b9baa;
+  --border: #2a2a35;
+  --accent: #5b8cff;
   --accent-text: #ffffff;
-  --accent-soft: #eff6ff;
-  --logo: #2563eb;
-  --success-soft: #e8f6ee;
-  --success: #1c7c4a;
-  --danger-soft: #fdecec;
-  --danger: #b42318;
-  color-scheme: light;
+  --accent-soft: #17203a;
+  --logo: #3b82f6;
+  /* Dark lines through the title's light lettering. */
+  --groove: #6a6a78;
+  /* Record label on the logo. */
+  --label: #1e3a8a;
+  --success-soft: #11291c;
+  --success: #4ade80;
+  --danger-soft: #2c1517;
+  --danger: #f87171;
+  color-scheme: dark;
+  /* LED colour: re-picked on every load and every listen (see pickLedColor in main.ts). */
+  --led: hsl(210 95% 60%);
+  transition: --led 0.8s ease;
+}
+
+/* Registered so colour changes fade and the chase angle can animate. */
+@property --led {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: hsl(210 95% 60%);
+}
+
+@property --led-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+/* LED strip: a thin frame around the viewport with light chasing around it. */
+.led-frame {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  padding: 0 2px 2px; /* no strip along the top edge */
+  pointer-events: none;
+  background: conic-gradient(
+    from var(--led-angle),
+    var(--led),
+    color-mix(in srgb, var(--led) 12%, transparent) 25%,
+    var(--led) 50%,
+    color-mix(in srgb, var(--led) 12%, transparent) 75%,
+    var(--led)
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0.55;
+  animation: led-chase 10s linear infinite;
+  transition: opacity 0.4s ease;
+}
+
+/* Soft light spilling inward from the strip; swells with the mic while listening. */
+.led-glow {
+  position: fixed;
+  /* Starts above the viewport so the top edge has no glow, matching the strip. */
+  inset: -200px 0 0;
+  z-index: 10;
+  pointer-events: none;
+  box-shadow: inset 0 0 calc(24px + var(--level) * 40px) calc(-10px + var(--level) * 6px)
+    color-mix(in srgb, var(--led) 25%, transparent);
+  transition: box-shadow 0.12s linear;
+}
+
+body:has(.logo-button[data-state='listening']) .led-frame {
+  opacity: 0.85;
+  animation-duration: 3s;
+}
+
+body:has(.logo-button[data-state='listening']) .led-glow {
+  box-shadow: inset 0 0 calc(30px + var(--level) * 50px) calc(-8px + var(--level) * 8px)
+    color-mix(in srgb, var(--led) 35%, transparent);
+}
+
+@keyframes led-chase {
+  to {
+    --led-angle: 360deg;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .led-frame {
+    animation: none;
+  }
 }
 
 * {
@@ -57,6 +136,78 @@ h1 {
   margin: 0;
   font-size: 1.75rem;
 }
+
+/* App title: vinyl-groove lettering over a waveform that moves with the mic while listening. */
+:root {
+  --level: 0;
+}
+
+.title-lockup {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+header h1 {
+  font-size: 2.5rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+}
+
+@supports ((background-clip: text) or (-webkit-background-clip: text)) {
+  header h1 {
+    /* A soft diagonal sheen over fine horizontal grooves, like light across a record. */
+    background:
+      linear-gradient(105deg, transparent 35%, rgb(255 255 255 / 0.4) 50%, transparent 65%),
+      repeating-linear-gradient(to bottom, var(--text) 0 2.6px, var(--groove) 2.6px 3.2px);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+}
+
+.title-wave {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 16px;
+  margin-top: 6px;
+}
+
+.title-wave span {
+  width: 3px;
+  min-height: 2px;
+  border-radius: 2px;
+  background: var(--led);
+  height: calc(16px * var(--h) * min(1, 0.75 + var(--level) * 0.5));
+  transition: height 0.1s linear;
+}
+
+body:has(.logo-button[data-state='listening']) .title-wave span {
+  animation: wave-bob 0.9s ease-in-out infinite;
+  animation-delay: calc(var(--i) * -0.11s);
+}
+
+@keyframes wave-bob {
+  0%,
+  100% {
+    transform: scaleY(1);
+  }
+  50% {
+    transform: scaleY(0.4);
+  }
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 
 h2 {
   margin: 0 0 12px;
@@ -288,7 +439,7 @@ input[type='number'] {
   border: none;
   border-radius: 50%;
   background: none;
-  color: var(--logo);
+  color: var(--label);
   cursor: pointer;
   transition: transform 0.15s ease;
 }
@@ -304,7 +455,25 @@ input[type='number'] {
   display: block;
   width: 100%;
   height: 100%;
-  filter: drop-shadow(0 8px 20px rgb(37 99 235 / 0.35));
+  filter: drop-shadow(0 10px 24px rgb(0 0 0 / 0.6)) drop-shadow(0 0 22px color-mix(in srgb, var(--led) 35%, transparent));
+  transition: filter 0.4s ease;
+}
+
+.logo-record {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+/* Tonearm: parked at the edge, swings onto the record while listening or identifying. */
+.logo-arm {
+  transform-box: view-box;
+  transform-origin: 88px 14px;
+  transition: transform 0.6s cubic-bezier(0.3, 0, 0.2, 1);
+}
+
+.logo-button[data-state='listening'] .logo-arm,
+.logo-button[data-state='identifying'] .logo-arm {
+  transform: rotate(18deg);
 }
 
 .logo-button[data-state='idle']:hover {
@@ -312,12 +481,18 @@ input[type='number'] {
 }
 
 .logo-button[data-state='disabled'] {
-  color: #c9c9d3;
+  color: #4b4b57;
   cursor: not-allowed;
+}
+
+/* While listening the record glows harder in the LED colour. */
+.logo-button[data-state='listening'] .logo {
+  filter: drop-shadow(0 10px 24px rgb(0 0 0 / 0.6)) drop-shadow(0 0 34px color-mix(in srgb, var(--led) 65%, transparent));
 }
 
 .logo-button[data-state='disabled'] .logo {
   filter: none;
+  opacity: 0.5;
 }
 
 .logo-button[data-state='loading'],
@@ -325,14 +500,15 @@ input[type='number'] {
   cursor: progress;
 }
 
-.logo-button[data-state='listening'] .logo,
-.logo-button[data-state='identifying'] .logo,
-.logo-button[data-state='loading'] .logo {
+.logo-button[data-state='listening'] .logo-record,
+.logo-button[data-state='identifying'] .logo-record,
+.logo-button[data-state='loading'] .logo-record {
   animation: logo-spin 2.4s linear infinite;
 }
 
-.logo-button[data-state='listening'] .logo {
-  animation-duration: 1.2s;
+/* 33⅓ rpm is 1.8 s per turn. */
+.logo-button[data-state='listening'] .logo-record {
+  animation-duration: 1.8s;
 }
 
 /* Listening: the logo swells with mic loudness and rings pulse outward. */
@@ -347,7 +523,7 @@ input[type='number'] {
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  background: var(--logo);
+  background: var(--led);
   opacity: 0;
   animation: logo-ring 1.8s ease-out infinite;
 }
@@ -438,4 +614,125 @@ input[type='number'] {
 
 .view-listen .from-file summary {
   text-align: center;
+}
+
+/* Spectrogram: what the matcher hears, and how it lines up with the leading song. */
+.viz {
+  width: 100%;
+  margin-top: 20px;
+  text-align: left;
+}
+
+.viz[hidden] {
+  display: none;
+}
+
+.viz-canvas {
+  display: block;
+  width: 100%;
+  height: 200px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #0c0a14;
+}
+
+.viz-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.viz-legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.swatch-peak {
+  background: #9a9aa6;
+}
+
+.swatch-aligned {
+  background: #4ade80;
+}
+
+.swatch-song {
+  border: 1.5px solid #38bdf8;
+}
+
+.viz-stats {
+  margin: 8px 0 0;
+  font-size: 0.875rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.viz-candidates {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.candidate {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 2.5rem;
+  gap: 2px 8px;
+  margin-top: 6px;
+  font-size: 0.8125rem;
+}
+
+.candidate-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.candidate-score {
+  text-align: right;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.candidate-bar {
+  position: relative;
+  grid-column: 1 / -1;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--border);
+}
+
+.candidate-fill {
+  height: 100%;
+  border-radius: 3px;
+  background: var(--muted);
+  transition: width 0.25s ease-out;
+}
+
+.candidate-lead .candidate-fill {
+  background: var(--logo);
+}
+
+.candidate-match .candidate-fill {
+  background: var(--success);
+}
+
+/* Aligned hits a song needs before it can count as a match. */
+.candidate-threshold {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  background: var(--text);
+  opacity: 0.45;
 }

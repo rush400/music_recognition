@@ -41,5 +41,18 @@ export const FAN_OUT = 10;
 /** Matching thresholds (tuned from test score distributions). */
 export const MIN_ALIGNED = 20; // aligned hash hits needed for a match
 export const MIN_MARGIN_RATIO = 1.5; // top song score / runner-up score
+/**
+ * When the winning song repeats itself (a chorus, a looped intro), the clip lines
+ * up again at each repeat. Those repeats stop counting against the match once the
+ * winner looks genuine: enough of the clip's hashes line up, or (through a phone
+ * speaker, where most hashes are lost) enough hits spread across the clip's
+ * duration. A phrase merely shared with another song clusters in time instead.
+ */
+export const REPEAT_MIN_SHARE = 0.1;
+/** [min aligned hits, min fraction of the clip's seconds containing one]. */
+export const REPEAT_COVERAGE_TIERS: ReadonlyArray<readonly [number, number]> = [
+  [60, 0.8],
+  [40, 0.9],
+];
 /** Number of neighbouring offset bins summed into the peak (±). */
 export const OFFSET_SMEAR = 1;

@@ -1,9 +1,11 @@
 import './style.css';
 import { decodeFile, excerpt } from './audio/decode';
 import { MicRecorder } from './audio/mic';
+import { MIN_ALIGNED } from './core/config';
 import { Library, type Identification, type Song } from './library';
 import { SongStore } from './storage';
-import { FingerprintWorker } from './worker/client';
+import { SpectrogramView } from './ui/spectrogram';
+import { FingerprintWorker, type TimedAnalysis } from './worker/client';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -23,14 +25,22 @@ const logoStatus = $<HTMLParagraphElement>('logo-status');
 const listenView = $<HTMLDivElement>('listen-view');
 const libraryView = $<HTMLDivElement>('library-view');
 const libraryCount = $<HTMLParagraphElement>('library-count');
+const vizPanel = $<HTMLDivElement>('viz');
+const vizStats = $<HTMLParagraphElement>('viz-stats');
+const vizCandidates = $<HTMLOListElement>('viz-candidates');
 
 /** Listening: first match attempt, then every CHECK_EVERY_SEC until MAX_SEC. */
 const LISTEN_FIRST_CHECK_SEC = 4;
 const LISTEN_CHECK_EVERY_SEC = 2;
 const LISTEN_MAX_SEC = 15;
+/** How often the live spectrogram (and the candidate race) refreshes while listening. */
+const VIZ_REFRESH_MS = 300;
+/** Candidates shown under the spectrogram. */
+const VIZ_CANDIDATES = 3;
 
 const library = new Library();
 const worker = new FingerprintWorker();
+const spectrogram = new SpectrogramView($<HTMLCanvasElement>('viz-canvas'));
 /** Songs still being decoded/fingerprinted, so Identify waits for them. */
 let busy = 0;
 /** The active mic session, or null when not listening. */
@@ -201,6 +211,57 @@ function showResult({ result, song }: Identification, offsetLabel = 'Clip starts
   resultBox.append(title, detail, stats);
 }
 
+/** Shows the clip's spectrogram and peaks, compared against the best-scoring library song. */
+function renderViz(a: TimedAnalysis, { result }: Identification, windowSec: number): void {
+  vizPanel.hidden = false;
+  const best = result.best;
+  const aligned = best ? library.alignedHashes(a.fp, best.songId, best.offsetFrames) : [];
+  spectrogram.render({
+    ...a,
+    windowSec,
+    compare: best ? { songPeaks: library.peaks(best.songId), offsetFrames: best.offsetFrames, aligned } : null,
+  });
+
+  const counts = `${a.peaks.length.toLocaleString()} peaks · ${a.fp.hashes.length.toLocaleString()} hashes`;
+  const bestName = best ? library.get(best.songId)?.name : undefined;
+  vizStats.textContent = best && bestName
+    ? `${counts} · ${aligned.length} line up with “${bestName}” at ${formatTime(result.offsetSec)}`
+    : `${counts} · nothing in your library shares these yet`;
+
+  const shown = result.candidates.slice(0, VIZ_CANDIDATES);
+  const scale = Math.max(MIN_ALIGNED * 1.5, shown[0]?.score ?? 0);
+  vizCandidates.replaceChildren(
+    ...shown.map((c, i) => {
+      const item = document.createElement('li');
+      item.className = 'candidate' + (i === 0 ? (result.matched ? ' candidate-match' : ' candidate-lead') : '');
+      const name = document.createElement('span');
+      name.className = 'candidate-name';
+      name.textContent = library.get(c.songId)?.name ?? 'Removed song';
+      const score = document.createElement('span');
+      score.className = 'candidate-score';
+      score.textContent = String(c.score);
+      const bar = document.createElement('span');
+      bar.className = 'candidate-bar';
+      const fill = document.createElement('span');
+      fill.className = 'candidate-fill';
+      fill.style.display = 'block';
+      fill.style.width = `${(100 * c.score) / scale}%`;
+      const threshold = document.createElement('span');
+      threshold.className = 'candidate-threshold';
+      threshold.style.left = `${(100 * MIN_ALIGNED) / scale}%`;
+      threshold.title = `${MIN_ALIGNED} aligned hits needed for a match`;
+      bar.append(fill, threshold);
+      item.append(name, score, bar);
+      return item;
+    }),
+  );
+}
+
+function hideViz(): void {
+  vizPanel.hidden = true;
+  spectrogram.clear();
+}
+
 function showMessage(text: string, isError = false): void {
   resultBox.hidden = false;
   resultBox.className = isError ? 'result result-error' : 'result';
@@ -214,6 +275,7 @@ async function identify(): Promise<void> {
   const length = Number(clipLength.value) || 10;
   identifying = true;
   resultBox.hidden = true;
+  hideViz();
   updateControls();
   try {
     const { pcm, durationSec } = await decodeFile(file);
@@ -221,8 +283,10 @@ async function identify(): Promise<void> {
       showMessage(`Start is past the end of the file (${formatTime(durationSec)}).`, true);
       return;
     }
-    const fp = await worker.fingerprint(excerpt(pcm, start, length));
-    showResult(library.identify(fp));
+    const a = await worker.analyze(excerpt(pcm, start, length));
+    const id = library.identify(a.fp);
+    renderViz(a, id, a.durationSec);
+    showResult(id);
   } catch (err) {
     console.error(err);
     showMessage('Could not read this file.', true);
@@ -240,20 +304,12 @@ function micErrorMessage(err: unknown): string {
   return 'Could not start the microphone.';
 }
 
-/** Resolves true once `rec` has `sec` seconds of audio, or false if listening was stopped first. */
-function recorded(rec: MicRecorder, sec: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const poll = () => {
-      if (recorder !== rec) resolve(false);
-      else if (rec.durationSec >= sec) resolve(true);
-      else setTimeout(poll, 100);
-    };
-    poll();
-  });
-}
+const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function drawLevel(rec: MicRecorder): void {
   if (recorder !== rec) return;
+  // The record and the title's waveform both move with the mic.
+  document.documentElement.style.setProperty('--level', rec.level.toFixed(3));
   logoButton.style.setProperty('--level', rec.level.toFixed(3));
   logoStatus.textContent = listeningText(rec);
   requestAnimationFrame(() => drawLevel(rec));
@@ -263,15 +319,28 @@ function stopListening(): void {
   recorder?.stop();
   recorder = null;
   logoButton.style.setProperty('--level', '0');
+  document.documentElement.style.setProperty('--level', '0');
   updateControls();
 }
 
 /**
- * Records from the mic and re-matches everything heard so far every few seconds.
- * Stops early once two checks in a row agree on the same song (one lucky match
- * on a short clip isn't trusted); otherwise gives the final verdict at LISTEN_MAX_SEC.
+ * Records from the mic, streams it to the worker, and re-matches everything heard
+ * so far every VIZ_REFRESH_MS to drive the live spectrogram. The verdict is only
+ * checked at LISTEN_FIRST_CHECK_SEC and then every LISTEN_CHECK_EVERY_SEC: it stops
+ * early once two checks in a row agree on the same song (one lucky match on a
+ * short clip isn't trusted); otherwise gives the final verdict at LISTEN_MAX_SEC.
  */
+/** Last LED hue, so each new pick is clearly different. */
+let ledHue = Math.floor(Math.random() * 360);
+
+/** Picks a fresh colour for the page-edge LEDs and the record's glow (fades in via CSS). */
+function pickLedColor(): void {
+  ledHue = (ledHue + 60 + Math.floor(Math.random() * 240)) % 360;
+  document.documentElement.style.setProperty('--led', `hsl(${ledHue} 95% 60%)`);
+}
+
 async function listen(): Promise<void> {
+  pickLedColor();
   resultBox.hidden = true;
   let rec: MicRecorder;
   try {
@@ -284,14 +353,24 @@ async function listen(): Promise<void> {
   recorder = rec;
   updateControls();
   drawLevel(rec);
+  hideViz();
 
+  const stream = worker.openStream(rec.sampleRate);
+  let sent = 0;
   let checkAt = LISTEN_FIRST_CHECK_SEC;
   let previousSongId: number | null = null;
   try {
-    while (await recorded(rec, checkAt)) {
-      const fp = await worker.fingerprint(rec.samples(), rec.sampleRate);
+    while (recorder === rec) {
+      await delay(VIZ_REFRESH_MS);
       if (recorder !== rec) return;
-      const id = library.identify(fp);
+      const chunk = rec.samples(sent);
+      sent += chunk.length;
+      const a = await stream.analyze(chunk);
+      if (recorder !== rec) return;
+      const id = library.identify(a.fp);
+      renderViz(a, id, LISTEN_MAX_SEC);
+
+      if (a.durationSec < checkAt) continue;
       const last = checkAt >= LISTEN_MAX_SEC;
       if (last || (id.song && id.song.id === previousSongId)) {
         showResult(id, 'You started listening at');
@@ -304,6 +383,7 @@ async function listen(): Promise<void> {
     console.error(err);
     showMessage('Something went wrong while listening.', true);
   } finally {
+    stream.close();
     if (recorder === rec) stopListening();
   }
 }
@@ -360,5 +440,6 @@ async function loadLibrary(): Promise<void> {
 }
 
 window.addEventListener('hashchange', showView);
+pickLedColor();
 showView();
 void loadLibrary();

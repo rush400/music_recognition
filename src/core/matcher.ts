@@ -1,4 +1,11 @@
-import { FRAME_SEC, MIN_ALIGNED, MIN_MARGIN_RATIO, OFFSET_SMEAR } from './config';
+import {
+  FRAME_SEC,
+  MIN_ALIGNED,
+  MIN_MARGIN_RATIO,
+  OFFSET_SMEAR,
+  REPEAT_COVERAGE_TIERS,
+  REPEAT_MIN_SHARE,
+} from './config';
 import type { Fingerprint } from './fingerprint';
 
 /** Storage-agnostic lookup so an IndexedDB-backed index can drop in later. */
@@ -63,6 +70,31 @@ export interface MatchResult {
   candidates: SongScore[];
 }
 
+/**
+ * Indices of the clip hashes that support `songId` at `offsetFrames` (± OFFSET_SMEAR),
+ * i.e. the hits that make up that candidate's score.
+ */
+export function alignedHashes(
+  index: FingerprintIndex,
+  clip: Fingerprint,
+  songId: number,
+  offsetFrames: number,
+): number[] {
+  const hits: number[] = [];
+  for (let i = 0; i < clip.hashes.length; i++) {
+    const postings = index.lookup(clip.hashes[i]);
+    if (!postings) continue;
+    for (let p = 0; p < postings.length; p += 2) {
+      if (postings[p] !== songId) continue;
+      if (Math.abs(postings[p + 1] - clip.times[i] - offsetFrames) <= OFFSET_SMEAR) {
+        hits.push(i);
+        break;
+      }
+    }
+  }
+  return hits;
+}
+
 /** Bins further than this from the winner's peak count as "background" for it. */
 const OFF_PEAK_GUARD = 3;
 
@@ -78,6 +110,21 @@ function bestOffset(hist: Map<number, number>): { offset: number; score: number 
     }
   }
   return { offset, score };
+}
+
+/** Fraction of the clip's seconds that contain at least one of the given hashes. */
+function timeCoverage(clip: Fingerprint, hashIdx: number[]): number {
+  let last = 0;
+  for (let i = 0; i < clip.times.length; i++) if (clip.times[i] > last) last = clip.times[i];
+  const seconds = Math.max(1, Math.ceil(last * FRAME_SEC));
+  return new Set(hashIdx.map((i) => Math.floor(clip.times[i] * FRAME_SEC))).size / seconds;
+}
+
+/** Whether the winner's aligned hashes are convincing enough to forgive its repeats (see REPEAT_MIN_SHARE). */
+function isGenuine(clip: Fingerprint, aligned: number[]): boolean {
+  if (aligned.length >= REPEAT_MIN_SHARE * clip.hashes.length) return true;
+  const coverage = timeCoverage(clip, aligned);
+  return REPEAT_COVERAGE_TIERS.some(([hits, cov]) => aligned.length >= hits && coverage >= cov);
 }
 
 /**
@@ -112,11 +159,23 @@ export function match(index: FingerprintIndex, clip: Fingerprint): MatchResult {
   }
 
   // Competing evidence: the next song, or the winner's own best off-peak offset.
+  // When a song repeats itself (a chorus, a looped intro), the hashes behind the
+  // winning offset line up again one repeat later; that's more evidence for the
+  // song, not against it, so once the winner looks genuine they're left out of
+  // the off-peak count. Chance alignments come from other hashes and still count.
   let runnerUp = candidates[1]?.score ?? 0;
-  const winnerHist = hists.get(best.songId)!;
+  const aligned = alignedHashes(index, clip, best.songId, best.offsetFrames);
+  const supporting = new Set(isGenuine(clip, aligned) ? aligned : []);
   const offPeak = new Map<number, number>();
-  for (const [off, c] of winnerHist) {
-    if (Math.abs(off - best.offsetFrames) > OFF_PEAK_GUARD) offPeak.set(off, c);
+  for (let i = 0; i < clip.hashes.length; i++) {
+    if (supporting.has(i)) continue;
+    const postings = index.lookup(clip.hashes[i]);
+    if (!postings) continue;
+    for (let p = 0; p < postings.length; p += 2) {
+      if (postings[p] !== best.songId) continue;
+      const off = postings[p + 1] - clip.times[i];
+      if (Math.abs(off - best.offsetFrames) > OFF_PEAK_GUARD) offPeak.set(off, (offPeak.get(off) ?? 0) + 1);
+    }
   }
   runnerUp = Math.max(runnerUp, bestOffset(offPeak).score);
 
